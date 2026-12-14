@@ -9,11 +9,11 @@ import logo from '@/assets/logo.png'
 
 export const PHARMACIE_CONFIG = {
   nom: `Clinique d'Accouchement Eutocique "La Prunelle de Dieu"`,
-  autorisation1: '00449/MS/DC/SGM/CJ',
-  autorisation2: 'DNSP/SRS/SA/05/GG22',
-  adresse: 'Abomey-Calavi Hévié (Sôke)',
+  autorisation1: '0049/MS/DC/SGM/CI',
+  autorisation2: 'DNSP/SPS/SA/05OS/GG22',
+  adresse: 'Abomey-Calavi Hêvié (Sokê)',
   telephone1: '(229) 01 97 37 00 14',
-  telephone2: '(229) 01 45 48 26 85',
+  telephone2: '(229) 01 44 32 53 00',
   ifu: '0 2021 1292 4290',
   logo,
   devise: 'FCFA',
@@ -26,8 +26,8 @@ export const PHARMACIE_CONFIG = {
 // pour rester cohérents ; le format A4 continue d'utiliser PHARMACIE_CONFIG.
 export const TICKET_INFO = {
   nom: 'CLINIQUE LA PRUNELLE DE DIEU',
-  sousTitre: 'Accouchement eutocique',
-  adresse: 'Abomey-Calavi, Hévié (Sôka)',
+  sousTitre: 'Accouchement Eutocique',
+  adresse: 'Abomey-Calavi, Hêvié (Sokê)',
   telephone1: PHARMACIE_CONFIG.telephone1.replace(/^\(229\)\s*/, ''),
   telephone2: PHARMACIE_CONFIG.telephone2.replace(/^\(229\)\s*/, ''),
   ifu: PHARMACIE_CONFIG.ifu.replace(/\s+/g, ''),
