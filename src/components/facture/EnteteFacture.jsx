@@ -1,13 +1,30 @@
 // ===========================================================================
-// En-tête officiel de la facture : logo + coordonnées exactes de la
-// structure. Rendu identique à l'écran (FacturePreview) et en PDF.
+// En-tête de la facture : ticket 72 mm centré sans logo (TICKET_INFO),
+// A4 avec logo + coordonnées exactes (PHARMACIE_CONFIG). Rendu identique
+// à l'écran (FacturePreview) et en PDF.
 // ===========================================================================
-import { PHARMACIE_CONFIG } from '@/config/pharmacieConfig'
+import { PHARMACIE_CONFIG, TICKET_INFO } from '@/config/pharmacieConfig'
 import { cn } from '@/lib/utils'
 
 export default function EnteteFacture({ formatPDF = 'ticket' }) {
   const isTicket = formatPDF === 'ticket'
   const c = PHARMACIE_CONFIG
+
+  // Ticket 72 mm : en-tête centré sans logo (voir .ticket-72 dans index.css).
+  if (isTicket) {
+    return (
+      <div className="ticket-centre">
+        <h1>{TICKET_INFO.nom}</h1>
+        <div>{TICKET_INFO.sousTitre}</div>
+        <div>{TICKET_INFO.adresse}</div>
+        <div>
+          Tél : {TICKET_INFO.telephone1} / {TICKET_INFO.telephone2}
+        </div>
+        <div className="ticket-small">IFU : {TICKET_INFO.ifu}</div>
+        <div className="ticket-small">Aut. N° {TICKET_INFO.autorisation}</div>
+      </div>
+    )
+  }
 
   return (
     <div className={cn('flex items-center', isTicket ? 'gap-2' : 'gap-4')}>

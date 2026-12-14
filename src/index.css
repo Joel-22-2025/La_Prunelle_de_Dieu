@@ -187,6 +187,74 @@
   }
 }
 
+/* ===========================================================================
+   Ticket thermique 80 mm — largeur utile 72 mm, Arial, peu d'espacement.
+   Aucune hauteur fixe : la zone s'arrête après la dernière ligne, sans saut
+   de page. Le premier span d'une ligne peut passer à la ligne (min-width: 0,
+   overflow-wrap) sans jamais pousser le prix hors du ticket ; le prix, lui,
+   ne se replie pas (white-space: nowrap).
+   =========================================================================== */
+.ticket-72 {
+  width: 72mm;
+  margin: 0 auto;
+  padding: 2mm;
+  font: 11px/1.25 Arial, sans-serif;
+  color: #000;
+  background: #fff;
+  box-sizing: border-box;
+}
+
+.ticket-72 * {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+.ticket-72 .ticket-centre {
+  text-align: center;
+}
+
+.ticket-72 h1 {
+  font-size: 13px;
+}
+
+.ticket-72 .ticket-small {
+  font-size: 9px;
+}
+
+.ticket-72 hr {
+  border: 0;
+  border-top: 1px dashed #000;
+  margin: 1mm 0;
+}
+
+.ticket-72 .ticket-ligne {
+  display: flex;
+  justify-content: space-between;
+  gap: 2mm;
+}
+
+.ticket-72 .ticket-ligne > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ticket-72 .ticket-ligne > span:last-child {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ticket-72 .ticket-total {
+  font-size: 15px;
+  font-weight: bold;
+}
+
+/* Impression : aucune marge de page, donc ni en-tête ni pied de page du
+   navigateur (date d'impression, titre, URL de l'application). */
+@page {
+  margin: 0;
+}
+
 /* Impression : masquer tout sauf la zone de facture (.print-area). */
 @media print {
   /* Forcer les couleurs d'arrière-plan à l'impression. */
@@ -202,6 +270,7 @@
   html,
   body {
     width: 100%;
+    height: auto;
     margin: 0;
     padding: 0;
   }
@@ -228,6 +297,22 @@
   /* Éviter les sauts de page en plein tableau de facture. */
   .facture-lignes tr {
     page-break-inside: avoid;
+  }
+
+  /* Ticket thermique : verrouillé à 72 mm, sans hauteur fixe ni saut de page
+     forcé — il s'arrête après la dernière ligne et n'ajoute aucune page vide. */
+  .ticket-72 {
+    width: 72mm !important;
+    max-width: 72mm !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 2mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    page-break-before: auto !important;
+    page-break-after: auto !important;
+    break-before: auto !important;
+    break-after: auto !important;
   }
 }
 

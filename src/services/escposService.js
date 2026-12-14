@@ -6,7 +6,8 @@
 // Edge, contexte sécurisé). Format compact type ticket de pharmacie,
 // largeurs supportées : 57 mm (32 colonnes) et 80 mm (48 colonnes).
 // ===========================================================================
-import { PHARMACIE_CONFIG } from '@/config/pharmacieConfig'
+import { TICKET_INFO } from '@/config/pharmacieConfig'
+import { libelleModePaiement } from '@/utils/formatage'
 
 // ---------------------------------------------------------------------------
 // Petits helpers.
@@ -36,12 +37,15 @@ function dateHeure(valeur) {
 const LIGATURES = {
   '\u0153': 'oe', '\u0152': 'OE', '\u00e6': 'ae', '\u00c6': 'AE', '\u20ac': 'EUR', '\u00df': 'ss',
   '\u2014': '-', '\u2013': '-', '\u2026': '...',
+  // Espaces insécables du formatage fr-FR ("2 000") : espace simple, sinon
+  // le code > 255 est tronqué en « / » dans le flux ESC/POS.
+  '\u00a0': ' ', '\u202f': ' ', '\u2009': ' ', '\u2007': ' ',
 }
 const plierTexte = (texte) =>
   String(texte ?? '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[\u0153\u0152\u00e6\u00c6\u20ac\u00df\u2014\u2013\u2026\u2019\u2018\u201c\u201d]/g, (c) => LIGATURES[c] || "'")
+    .replace(/[\u0153\u0152\u00e6\u00c6\u20ac\u00df\u2014\u2013\u2026\u2019\u2018\u201c\u201d\u00a0\u202f\u2009\u2007]/g, (c) => LIGATURES[c] || "'")
 
 // ---------------------------------------------------------------------------
 // Détection du support d'impression thermique dans le navigateur.
@@ -54,56 +58,27 @@ export const supportWebSerial = () =>
 
 export const supportThermique = () => supportWebUSB() || supportWebSerial()
 
-// ---------------------------------------------------------------------------
-// Logo → raster 1-bit (ESCPOS GS v 0). Largueur exprimée en pixels.
-// ---------------------------------------------------------------------------
-function genererRasterLogo(largeurPixels, octetsParLigne) {
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.onload = () => {
-      try {
-        const echelle = largeurPixels / img.width
-        const w = Math.round(img.width * echelle)
-        const h = Math.round(img.height * echelle)
-        const canvas = document.createElement('canvas')
-        canvas.width = w
-        canvas.height = h
-        const ctx = canvas.getContext('2d')
-        ctx.fillStyle = '#ffffff'
-        ctx.fillRect(0, 0, w, h)
-        ctx.drawImage(img, 0, 0, w, h)
-        const pixels = ctx.getImageData(0, 0, w, h).data
-
-        const octetsReels = Math.ceil(w / 8)
-        const raster = new Uint8Array(octetsReels * h)
-        for (let y = 0; y < h; y += 1) {
-          for (let x = 0; x < w; x += 1) {
-            const idx = (y * w + x) * 4
-            const alpha = pixels[idx + 3]
-            const luma = 0.299 * pixels[idx] + 0.587 * pixels[idx + 1] + 0.114 * pixels[idx + 2]
-            const noir = alpha > 128 && luma < 170
-            if (noir) {
-              raster[y * octetsReels + Math.floor(x / 8)] |= 0x80 >> (x % 8)
-            }
-          }
-        }
-
-        // Centrage sur la largeur du bandeau (octetsParLigne = colonnes).
-        const gauche = Math.max(0, Math.floor((octetsParLigne - octetsReels) / 2))
-        const droite = octetsParLigne - octetsReels - gauche
-        const final = new Uint8Array(octetsParLigne * h)
-        for (let y = 0; y < h; y += 1) {
-          final.set(raster.subarray(y * octetsReels, y * octetsReels + octetsReels), y * octetsParLigne + gauche)
-        }
-
-        resolve({ octets: final, hauteur: h, octetsParLigne, largeurReelle: w, octetsGauche: gauche, octetsDroite: droite })
-      } catch {
-        resolve(null)
-      }
+// Découpe un texte en lignes ≤ largeurMax (mots, sinon par tronçons) : un nom
+// long passe à la ligne au lieu de dépasser la largeur utile du ticket.
+function couperTexte(texte, largeurMax) {
+  const lignes = []
+  let courant = ''
+  for (const mot of String(texte ?? '').split(/\s+/).filter(Boolean)) {
+    if (mot.length > largeurMax) {
+      if (courant) lignes.push(courant)
+      courant = ''
+      for (let i = 0; i < mot.length; i += largeurMax) lignes.push(mot.slice(i, i + largeurMax))
+      continue
     }
-    img.onerror = () => resolve(null)
-    img.src = PHARMACIE_CONFIG.logo
-  })
+    const candidat = courant ? `${courant} ${mot}` : mot
+    if (candidat.length <= largeurMax) courant = candidat
+    else {
+      lignes.push(courant)
+      courant = mot
+    }
+  }
+  if (courant || lignes.length === 0) lignes.push(courant)
+  return lignes
 }
 
 // ---------------------------------------------------------------------------
@@ -128,99 +103,90 @@ export async function construireTicketESCPOS(facture, { largeur = 80 } = {}) {
     push(0x0a)
   }
 
-  // Émet le raster du logo (centre), sinon les coordonnées en toutes lettres.
-  if (supportThermique() && typeof document !== 'undefined') {
-    const largeurPixels = largeur === 57 ? 152 : 192
-    const raster = await genererRasterLogo(largeurPixels, colonnes)
-    if (raster) {
-      // Centrage par octets déjà intégré dans raster.octets.
-      push(0x1d, 0x76, 0x30, 0) // GS v 0 m=0
-      push(raster.octetsParLigne & 0xff, (raster.octetsParLigne >> 8) & 0xff)
-      push(raster.hauteur & 0xff, (raster.hauteur >> 8) & 0xff)
-      out.push(...raster.octets)
-      push(0x0a)
+  // Helpers de mise en page (largeur = colonnes, jamais dépassée).
+  const ligneCentree = (texte, options = {}) => {
+    couperTexte(plierTexte(texte), colonnes).forEach((partie) => ligne(partie, { align: 1, ...options }))
+  }
+  const ligneFlex = (gaucheTexte, droiteTexte = '', options = {}) => {
+    const droite = plierTexte(droiteTexte)
+    const gauche = plierTexte(gaucheTexte)
+    if (!droite) {
+      couperTexte(gauche, colonnes).forEach((partie) => ligne(partie, options))
+      return
     }
+    const largeurGauche = Math.max(8, colonnes - droite.length - 1)
+    couperTexte(gauche, largeurGauche).forEach((partie, i) => {
+      if (i === 0) {
+        const espace = Math.max(1, colonnes - partie.length - droite.length)
+        ligne(partie + ' '.repeat(espace) + droite, options)
+      } else {
+        ligne(partie, options)
+      }
+    })
   }
 
-  const c = PHARMACIE_CONFIG
-
-  // En-tête officiel : raison sociale en évidence (double hauteur).
-  for (const part of plierTexte(c.nom).match(/.{1,34}/g) || []) {
-    ligne(part, { align: 1, bold: true, taille: 0x10 })
-  }
-  ligne(plierTexte(`Autorisation N° : ${c.autorisation1}`), { align: 1 })
-  ligne(plierTexte(c.autorisation2), { align: 1 })
-  ligne(plierTexte(c.adresse), { align: 1 })
-  ligne(plierTexte(`Tél : ${c.telephone1} / ${c.telephone2}`), { align: 1 })
-  ligne(plierTexte(`IFU : ${c.ifu}`), { align: 1 })
+  // En-tête centré sans logo (modèle ticket 72 mm, voir TICKET_INFO).
+  const c = TICKET_INFO
+  ligneCentree(c.nom, { bold: true })
+  ligneCentree(c.sousTitre)
+  ligneCentree(c.adresse)
+  ligneCentree(`Tél : ${c.telephone1} / ${c.telephone2}`)
+  ligneCentree(`IFU : ${c.ifu}`)
+  ligneCentree(`Aut. N° ${c.autorisation}`)
 
   const trait = () => ligne('-'.repeat(colonnes))
   trait()
 
-  // Numéro de facture + date (même ligne si possible, sinon empilés).
-  const numero = plierTexte(`TICKETS N°: ${facture.numero || '—'}`)
-  const date = `Date: ${dateHeure(facture.date)}`
-  if (colonnes === 48) {
-    const espace = Math.max(2, colonnes - numero.length - date.length)
-    ligne(numero + ' '.repeat(espace) + date, { bold: true })
+  // Numéro de ticket + date de la vente (même ligne si elle tient, sinon empilés).
+  const numero = plierTexte(`Ticket N° ${facture.numero || '—'}`)
+  const date = dateHeure(facture.date)
+  if (numero.length + 1 + date.length <= colonnes) {
+    ligneFlex(numero, date)
   } else {
-    ligne(numero, { bold: true })
+    ligne(numero)
     ligne(date)
   }
 
-  // Client + vendeur.
-  const client = facture.client
-  const clientNom = client
-    ? `${client.nom || ''}${client.telephone ? ` — Tél: ${client.telephone}` : ''}`
-    : 'Client de passage'
-  ligne(plierTexte(`Client: ${clientNom}`))
-  const role = facture.pharmacienRole ? ` (${facture.pharmacienRole === 'admin' ? 'Administrateur' : 'Pharmacien'})` : ''
-  ligne(plierTexte(`Vendu par: ${facture.pharmacienNom || '—'}${role}`))
-
-  trait()
-
-  // Lignes d'articles : "xN libellé ......... montant".
-  const items = facture.lignes || []
-  ligne('QT\u00c9  LIBELL\u00c9' + ' '.repeat(Math.max(2, colonnes - 24)) + 'MONTANT', { bold: true })
-  for (const l of items) {
-    const montant = formatNombre(l.sousTotal)
-    const prefixe = `${Number(l.quantite) || 1} x `
-    const nom = plierTexte(l.designation || l.medicamentNom || '—')
-    const nomMax = Math.max(8, colonnes - prefixe.length - montant.length - 2)
-    const tronque = nom.length > nomMax ? `${nom.slice(0, nomMax - 1)}…` : nom
-    const espace = Math.max(1, colonnes - prefixe.length - tronque.length - montant.length)
-    ligne(' ' + prefixe + tronque + ' '.repeat(espace) + montant)
+  // Client nommé uniquement (jamais « Client de passage »).
+  const nomClient = facture.client?.nom?.trim()
+  if (nomClient && nomClient !== 'Client de passage') {
+    ligneFlex(`Client : ${nomClient}`)
   }
 
   trait()
 
-  // Totaux (alignés à droite).
-  const droite = (label, valeur) => {
-    const s = `${label}${valeur}`
-    ligne(' '.repeat(Math.max(1, colonnes - s.length)) + s)
+  // Articles : « qté x désignation » à gauche, total de la ligne à droite.
+  // Un nom long passe à la ligne suivante sans pousser le prix hors du ticket.
+  for (const l of facture.lignes || []) {
+    ligneFlex(
+      `${Number(l.quantite) || 1} x ${l.designation || l.medicamentNom || '—'}`,
+      formatNombre(l.sousTotal),
+    )
   }
-  ligne('TOTAL' + ' '.repeat(Math.max(1, colonnes - 12)) + `${formatNombre(facture.montantTotal)} FCFA`, { bold: true, taille: 0x10 })
-  droite('Mode: ', plierTexte(facture.modePaiement || '—'))
-  if (facture.modePaiement === 'especes' && facture.montantRecu != null) {
-    droite('Montant remis: ', `${formatNombre(facture.montantRecu)} FCFA`)
+
+  trait()
+
+  // Total, paiement intégré (Espèces : montant / Rendu), vendeur + « Merci ! ».
+  ligneFlex('TOTAL', `${formatNombre(facture.montantTotal)} FCFA`, { bold: true, taille: 0x10 })
+  const isEspeces = facture.modePaiement === 'especes'
+  const afficherPaiement =
+    (isEspeces && (facture.montantRecu != null || facture.rendu != null)) ||
+    (!isEspeces && Boolean(facture.modePaiement))
+  if (afficherPaiement) {
+    const gauche = isEspeces && facture.montantRecu != null
+      ? `Espèces : ${formatNombre(facture.montantRecu)}`
+      : libelleModePaiement(facture.modePaiement)
+    const droite = isEspeces && facture.rendu != null ? `Rendu : ${formatNombre(facture.rendu)}` : ''
+    ligneFlex(gauche, droite)
   }
-  if (facture.modePaiement === 'especes' && facture.rendu != null) {
-    droite('Reliquat: ', `${formatNombre(facture.rendu)} FCFA`)
-  }
+  ligneFlex(`Vendeur : ${facture.pharmacienNom || '—'}`, 'Merci !')
 
   if (facture.statut === 'annulee') {
-    ligne('')
-    ligne('FACTURE ANNUL\u00c9E', { align: 1, bold: true })
-    ligne('')
+    ligneCentree('FACTURE ANNULEE', { bold: true })
   }
 
-  // Pied de facture.
-  ligne('')
-  ligne(plierTexte(c.messagePied), { align: 1 })
-  ligne(plierTexte('Merci de votre visite !'), { align: 1 })
-
-  // Avance papier + coupe.
-  out.push(0x0a, 0x0a, 0x0a)
+  // Coupe partielle : la commande avance elle-même le papier jusqu'à la
+  // lame (aucune ligne vide ajoutée, rouleau économisé).
   out.push(0x1d, 0x56, 0x42, 0x00) // GS V B 0 : avance et coupe (partielle)
 
   return { octets: Uint8Array.from(out), colonnes }

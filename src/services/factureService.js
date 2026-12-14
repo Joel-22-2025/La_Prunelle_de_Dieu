@@ -6,15 +6,16 @@
 //   → Numérotation GLOBALE continue sur 7 chiffres (compteurs/global).
 //   → NE PAS réinitialiser le compteur annuellement.
 //
-// Export PDF : jsPDF + jspdf-autotable (ticket 80mm par défaut, A4 sur option).
-// En-tête officiel : src/config/pharmacieConfig.js (logo + coordonnées).
+// Export PDF : ticket 80 mm sans logo (exporterTicketPDF) ou A4 jsPDF +
+// jspdf-autotable. En-tête : src/config/pharmacieConfig.js.
 // Le rendu PDF doit être IDENTIQUE à la prévisualisation écran.
 // ===========================================================================
 import { collection, doc, getDoc, getDocs, limit, orderBy, query } from 'firebase/firestore'
 import { db } from '../firebase/config'
-import { PHARMACIE_CONFIG } from '@/config/pharmacieConfig'
+import { PHARMACIE_CONFIG, TICKET_INFO } from '@/config/pharmacieConfig'
 import {
   formatMontant,
+  formatNombre,
   formatDate,
   formatNumeroFacture,
   libelleModePaiement,
@@ -88,12 +89,167 @@ async function chargerLogoBase64() {
 }
 
 // ---------------------------------------------------------------------------
+// Export PDF du ticket thermique 80 mm (largeur utile 72 mm).
+// Même modèle que l'aperçu écran (FacturePreview en mode ticket) : en-tête
+// centré sans logo, une seule date (vente), pas de « Client de passage » ni
+// de rôle, pas de ligne de paiement séparée, « Merci ! » à droite du vendeur.
+// La hauteur de page est calculée au plus juste (retours à la ligne des
+// articles mesurés) : le PDF s'arrête après la dernière ligne, sans blanc.
+// ---------------------------------------------------------------------------
+function exporterTicketPDF(facture, jsPDF) {
+  const c = TICKET_INFO
+  const lignes = facture.lignes || []
+  const isEspeces = facture.modePaiement === 'especes'
+  const montantRecu = facture.montantRecu ?? null
+  const reliquat = facture.rendu ?? null
+  const nomClient = facture.client?.nom?.trim()
+  const clientNom = nomClient && nomClient !== 'Client de passage' ? nomClient : null
+  const paiementGauche = isEspeces
+    ? montantRecu !== null
+      ? `Espèces : ${formatNombre(montantRecu)}`
+      : libelleModePaiement(facture.modePaiement)
+    : libelleModePaiement(facture.modePaiement)
+  const paiementDroite = isEspeces && reliquat !== null ? `Rendu : ${formatNombre(reliquat)}` : ''
+  const afficherPaiement =
+    (isEspeces && (montantRecu !== null || reliquat !== null)) ||
+    (!isEspeces && Boolean(facture.modePaiement))
+
+  const pageWidth = 80
+  const marginX = 4 // 80 - 2 × 4 = 72 mm utiles
+  const contentWidth = pageWidth - 2 * marginX
+  const centreX = pageWidth / 2
+  const mmParPt = 25.4 / 72
+  const tailleTitre = 10
+  const taillePetit = 6.75
+  const tailleCorps = 8.25
+  const tailleTotal = 11.25
+  const interligne = (taille) => taille * mmParPt * 1.25
+  const separateurHauteur = 2.3 // marge 1 mm + trait + marge 1 mm
+
+  const entete = [
+    { texte: c.nom, taille: tailleTitre, gras: true },
+    { texte: c.sousTitre, taille: tailleCorps },
+    { texte: c.adresse, taille: tailleCorps },
+    { texte: `Tél : ${c.telephone1} / ${c.telephone2}`, taille: tailleCorps },
+    { texte: `IFU : ${c.ifu}`, taille: taillePetit },
+    { texte: `Aut. N° ${c.autorisation}`, taille: taillePetit },
+  ]
+
+  // Mesure des retours à la ligne (doc temporaire) pour caler la hauteur.
+  const mesure = new jsPDF({ unit: 'mm', format: [pageWidth, 297] })
+  mesure.setFont('helvetica', 'normal')
+  mesure.setFontSize(tailleCorps)
+  const articles = lignes.map((l) => {
+    const droite = formatNombre(l.sousTotal)
+    const largeurGauche = Math.max(10, contentWidth - mesure.getTextWidth(droite) - 2)
+    return {
+      droite,
+      gaucheLignes: mesure.splitTextToSize(`${l.quantite ?? 1} x ${l.designation || '—'}`, largeurGauche),
+    }
+  })
+
+  let hauteur = 2 // padding haut
+  for (const ligneEntete of entete) {
+    mesure.setFont('helvetica', ligneEntete.gras ? 'bold' : 'normal')
+    mesure.setFontSize(ligneEntete.taille)
+    hauteur += mesure.splitTextToSize(ligneEntete.texte, contentWidth).length * interligne(ligneEntete.taille)
+  }
+  hauteur += separateurHauteur // après l'en-tête
+  hauteur += interligne(tailleCorps) // Ticket N° + date
+  if (clientNom) hauteur += interligne(tailleCorps)
+  hauteur += separateurHauteur
+  for (const article of articles) hauteur += article.gaucheLignes.length * interligne(tailleCorps)
+  hauteur += separateurHauteur
+  hauteur += interligne(tailleTotal) // TOTAL
+  if (afficherPaiement) hauteur += interligne(tailleCorps)
+  hauteur += interligne(tailleCorps) // Vendeur / Merci !
+  if (facture.statut === 'annulee') hauteur += interligne(tailleCorps)
+  hauteur += 2 // padding bas : aucune ligne supplémentaire
+
+  // jsPDF intervertit largeur/hauteur quand le format choisi contredit
+  // l'orientation (page plus large que haute en portrait) : on choisit
+  // l'orientation qui préserve [80, hauteur] dans les deux cas.
+  const doc = new jsPDF({
+    unit: 'mm',
+    format: [pageWidth, hauteur],
+    orientation: hauteur <= pageWidth ? 'landscape' : 'portrait',
+  })
+  let y = 2
+
+  const centrer = (texte, taille, gras = false) => {
+    doc.setFont('helvetica', gras ? 'bold' : 'normal')
+    doc.setFontSize(taille)
+    for (const ligneTexte of doc.splitTextToSize(texte, contentWidth)) {
+      doc.text(ligneTexte, centreX, y + taille * mmParPt, { align: 'center' })
+      y += interligne(taille)
+    }
+  }
+  const separateur = () => {
+    doc.setLineWidth(0.2)
+    doc.setLineDashPattern([1, 1], 0)
+    doc.line(marginX, y + 1, pageWidth - marginX, y + 1)
+    doc.setLineDashPattern([], 0)
+    y += separateurHauteur
+  }
+  const ligneFlex = (gauche, droite, taille, gras = false) => {
+    doc.setFont('helvetica', gras ? 'bold' : 'normal')
+    doc.setFontSize(taille)
+    const largeurGauche = droite ? Math.max(10, contentWidth - doc.getTextWidth(droite) - 2) : contentWidth
+    doc.splitTextToSize(gauche, largeurGauche).forEach((partie, i) => {
+      doc.text(partie, marginX, y + taille * mmParPt)
+      if (i === 0 && droite) doc.text(droite, pageWidth - marginX, y + taille * mmParPt, { align: 'right' })
+      y += interligne(taille)
+    })
+  }
+
+  for (const ligneEntete of entete) centrer(ligneEntete.texte, ligneEntete.taille, ligneEntete.gras)
+  separateur()
+  ligneFlex(`Ticket N° ${formatNumeroFacture(facture.numero)}`, formatDate(facture.date), tailleCorps)
+  if (clientNom) ligneFlex(`Client : ${clientNom}`, '', tailleCorps)
+  separateur()
+
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(tailleCorps)
+  for (const article of articles) {
+    article.gaucheLignes.forEach((partie, i) => {
+      doc.text(partie, marginX, y + tailleCorps * mmParPt)
+      if (i === 0) doc.text(article.droite, pageWidth - marginX, y + tailleCorps * mmParPt, { align: 'right' })
+      y += interligne(tailleCorps)
+    })
+  }
+
+  separateur()
+  ligneFlex('TOTAL', formatMontant(facture.montantTotal), tailleTotal, true)
+  if (afficherPaiement) ligneFlex(paiementGauche, paiementDroite, tailleCorps)
+  ligneFlex(`Vendeur : ${facture.pharmacienNom || '—'}`, 'Merci !', tailleCorps)
+
+  if (facture.statut === 'annulee') {
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(tailleCorps)
+    doc.setTextColor(220, 38, 38)
+    doc.text('FACTURE ANNULÉE', centreX, y + tailleCorps * mmParPt, { align: 'center' })
+    doc.setTextColor(0)
+    y += interligne(tailleCorps)
+  }
+
+  const nomFichier = `${(formatNumeroFacture(facture.numero) || 'facture').replace(/[^\w-]+/g, '_')}.pdf`
+  doc.save(nomFichier)
+}
+
+// ---------------------------------------------------------------------------
 // Export PDF (jsPDF + autotable). formatPDF : "ticket" (80mm) | "a4".
 // ---------------------------------------------------------------------------
 export async function exporterFacturePDF(facture, { formatPDF = 'ticket' } = {}) {
   if (!facture) throw new Error('Facture introuvable.')
 
   const { jsPDF } = await import('jspdf')
+
+  // Ticket 80 mm : modèle dédié sans logo (voir exporterTicketPDF).
+  if (formatPDF === 'ticket') {
+    exporterTicketPDF(facture, jsPDF)
+    return
+  }
+
   const autoTable = (await import('jspdf-autotable')).default
 
   const c = PHARMACIE_CONFIG

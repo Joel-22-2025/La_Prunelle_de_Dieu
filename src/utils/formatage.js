@@ -15,10 +15,13 @@ function toDate(value) {
   return value instanceof Date ? value : new Date(value)
 }
 
-// Nombre avec séparateur de milliers (espace insécable fr-FR) : "5 500".
+// Nombre avec séparateur de milliers : "5 500".
+// L'espace insécable étroite (U+202F) renvoyée par Intl est remplacée par une
+// espace ordinaire : elle n'existe pas dans les polices PDF standard ni en
+// ESC/POS, où elle serait perdue ou remplacée.
 export function formatNombre(value) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return '—'
-  return new Intl.NumberFormat('fr-FR').format(Number(value))
+  return new Intl.NumberFormat('fr-FR').format(Number(value)).replace(/[\u202f\u2009\u00a0]/g, ' ')
 }
 
 // Montant en FCFA : "5 500 FCFA".
