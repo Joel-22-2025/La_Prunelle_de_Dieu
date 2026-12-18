@@ -131,7 +131,6 @@ export async function construireTicketESCPOS(facture, { largeur = 80 } = {}) {
   ligneCentree(c.sousTitre)
   ligneCentree(c.adresse)
   ligneCentree(`Tél : ${c.telephone1} / ${c.telephone2}`)
-  ligneCentree(`IFU : ${c.ifu}`)
   ligneCentree(`Aut. N° ${c.autorisation}`)
 
   const trait = () => ligne('-'.repeat(colonnes))

@@ -131,7 +131,6 @@ function exporterTicketPDF(facture, jsPDF) {
     { texte: c.sousTitre, taille: tailleCorps },
     { texte: c.adresse, taille: tailleCorps },
     { texte: `Tél : ${c.telephone1} / ${c.telephone2}`, taille: tailleCorps },
-    { texte: `IFU : ${c.ifu}`, taille: taillePetit },
     { texte: `Aut. N° ${c.autorisation}`, taille: taillePetit },
   ]
 
@@ -301,8 +300,6 @@ export async function exporterFacturePDF(facture, { formatPDF = 'ticket' } = {})
   doc.text(c.adresse, texteX, yy)
   yy += isTicket ? 2.6 : 4
   doc.text(`Tél : ${c.telephone1} / ${c.telephone2}`, texteX, yy)
-  yy += isTicket ? 2.6 : 4
-  doc.text(`IFU : ${c.ifu}`, texteX, yy)
 
   y = Math.max(yy + (isTicket ? 3 : 4), y + logoSize + (isTicket ? 3 : 4))
 

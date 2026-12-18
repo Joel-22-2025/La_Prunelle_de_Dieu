@@ -22,15 +22,14 @@ export const PHARMACIE_CONFIG = {
 
 // Présentation du ticket thermique 80 mm (largeur utile 72 mm) : en-tête
 // centré sans logo, coordonnées raccourcies du modèle de ticket. Les numéros
-// (téléphones, IFU, autorisation) sont dérivés des infos officielles ci-dessus
-// pour rester cohérents ; le format A4 continue d'utiliser PHARMACIE_CONFIG.
+// (téléphones, autorisation) sont dérivés des infos officielles ci-dessus pour
+// rester cohérents ; le format A4 continue d'utiliser PHARMACIE_CONFIG.
 export const TICKET_INFO = {
   nom: 'CLINIQUE LA PRUNELLE DE DIEU',
   sousTitre: 'Accouchement Eutocique',
   adresse: 'Abomey-Calavi, Hêvié (Sokê)',
   telephone1: PHARMACIE_CONFIG.telephone1.replace(/^\(229\)\s*/, ''),
   telephone2: PHARMACIE_CONFIG.telephone2.replace(/^\(229\)\s*/, ''),
-  ifu: PHARMACIE_CONFIG.ifu.replace(/\s+/g, ''),
   autorisation: `${PHARMACIE_CONFIG.autorisation1}/${PHARMACIE_CONFIG.autorisation2}`,
 }
 

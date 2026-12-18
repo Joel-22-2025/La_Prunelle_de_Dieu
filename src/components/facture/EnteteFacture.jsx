@@ -20,7 +20,6 @@ export default function EnteteFacture({ formatPDF = 'ticket' }) {
         <div>
           Tél : {TICKET_INFO.telephone1} / {TICKET_INFO.telephone2}
         </div>
-        <div className="ticket-small">IFU : {TICKET_INFO.ifu}</div>
         <div className="ticket-small">Aut. N° {TICKET_INFO.autorisation}</div>
       </div>
     )
@@ -47,7 +46,6 @@ export default function EnteteFacture({ formatPDF = 'ticket' }) {
         <p>
           Tél : {c.telephone1} / {c.telephone2}
         </p>
-        <p>IFU : {c.ifu}</p>
       </div>
     </div>
   )
